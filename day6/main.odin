@@ -1,39 +1,51 @@
 package main
 
-import "core:os"
-import "core:strings"
 import "core:fmt"
+import "core:os"
+import "core:slice"
 import "core:strconv"
+import "core:strings"
 
+
+Direction :: enum {
+	Right,
+	Left,
+	Up,
+	Down,
+}
 
 Vertice :: struct {
-	id: int,
+	id:    int,
 	edges: [dynamic]int,
-	x, y: int,
+	x, y:  int,
 }
 
 
-load_vertices :: proc(inputs: []string, allocator:= context.allocator) -> map[int]Vertice {
-	vertices := make(map[int]Vertice, allocator=allocator)
-	for input in inputs {
-		result := strings.split(input, "-", allocator=allocator)
+load_vertices :: proc(instructions: []string, allocator := context.allocator) -> map[int]Vertice {
+	vertices := make(map[int]Vertice, allocator = allocator)
+	for instruction in instructions {
+		result := strings.split(instruction, "-", allocator = allocator)
 		if len(result) != 2 {
-			fmt.eprintfln("split returned expected amount of %d: %s", len(result), input)
+			fmt.eprintfln("split returned expected amount of %d: %s", len(result), instruction)
 			os.exit(1)
 		}
 
-		id, id_ok := strconv.parse_int(result[0])
+		instruction_id, id_ok := strconv.parse_int(result[0])
 		if !id_ok {
-			fmt.eprintln("failed to parse id from string %d", result[0])
+			fmt.eprintln("failed to parse id from instruction %d", result[0])
 			os.exit(1)
 		}
 
 
-		edge_ids := make([dynamic]int, allocator)
-		vertice := Vertice{
-			id=id,
-			edges=edge_ids,
+		instruction_vertice, instruction_vertice_ok := vertices[instruction_id]
+		if !instruction_vertice_ok {
+			edge_ids := make([dynamic]int, allocator)
+			instruction_vertice = Vertice {
+				id    = instruction_id,
+				edges = edge_ids,
+			}
 		}
+
 		vertice_id_strings := strings.split(result[1], ",")
 		for vertice_id_string in vertice_id_strings {
 			vertice_edge_id, vertice_id_ok := strconv.parse_int(vertice_id_string)
@@ -41,54 +53,91 @@ load_vertices :: proc(inputs: []string, allocator:= context.allocator) -> map[in
 				fmt.eprintln("failed to parse vertice id %s", vertice_id_string)
 				os.exit(1)
 			}
-			append(&vertice.edges, vertice_edge_id)
+			append(&instruction_vertice.edges, vertice_edge_id)
+
+
+			// need to check if edge relationship is represented in both structs
+			// not all vertice are listed in instructions but are listed within the edges
+			edge_vertice, edge_vertice_ok := vertices[vertice_edge_id]
+			if !edge_vertice_ok {
+				edge_edges_ids := make([dynamic]int, allocator)
+				append(&edge_edges_ids, instruction_vertice.id)
+				edge_vertice = Vertice {
+					id    = vertice_edge_id,
+					edges = edge_edges_ids,
+				}
+			}
+			if !slice.contains(edge_vertice.edges[:], instruction_vertice.id) {
+				append(&edge_vertice.edges, instruction_vertice.id)
+			}
+			vertices[vertice_edge_id] = edge_vertice
 		}
-		vertices[id] = vertice
+		vertices[instruction_id] = instruction_vertice
 	}
 
 	return vertices
 }
 
-// find corner and assign it to (0, 0), perform breadth-first search assigning coordinates
+// find corner and assign it to (0, 0), perform depth-first search assigning coordinates
+// assigned coordinates to all vertices in the graph by making the assumption one corner is the top left
+// coordinates of the center of the graph can be found via Cx = (X_left + X_right) / 2 + (Y_bottom + Y_top) / 2
 find_center :: proc(vertices: map[int]Vertice) -> int {
-	edge_frequency : map[int]int
-	defer delete(edge_frequency)
-	for id, vertice in vertices {
-		edge_frequency[id] += len(vertice.edges)
-		for edge_id in vertice.edges {
-			edge_frequency[edge_id] += 1
+
+	bottom_left_corner : Vertice
+	for _, vertice in vertices {
+		if len(vertice.edges) == 2 {
+			bottom_left_corner = vertice
+			break
 		}
 	}
 
-	corners : [dynamic]int
-	for id, frequency in edge_frequency {
-		if frequency == 2 {
-			append(&corners, id)
-			fmt.printfln("id: %d --> freq: %d", id, frequency)
-		}
+	if bottom_left_corner.id == 0 {
+		fmt.eprintln("failed to find a corner")
+		os.exit(1)
 	}
 
-	queue : [dynamic]Vertice
+	queue: [dynamic]Vertice
 	defer delete(queue)
-	visited : map[int]bool
+	visited: map[int]bool
 	defer delete(visited)
-	top_left_corner := vertices[corners[0]]
-	append(&queue, top_left_corner)
+	append(&queue, bottom_left_corner)
 	head := 0
 	x := 0
 	y := 0
+	direction := Direction.Right
 	for head < len(queue) {
 		current := queue[head]
+		switch direction {
+		case .Right:
+			current.x = x
+			x += 1
+		case .Left:
+			current.x = x
+			x -= 1
+		case .Up:
+			current.y = y
+			y += 1
+		case .Down:
+			current.y = y
+			y -= 1
+		}
 		current.x = x
-		current.y = y
 		for edge_id in current.edges {
 			if !visited[edge_id] {
+				edge_vertice := vertices[edge_id]
+				switch len(edge_vertice.edges) {
+				case 3:
+					append(&queue, edge_vertice)
+				case:
+				}
+
 				append(&queue, vertices[edge_id])
 			}
 		}
+		visited[current.id] = true
+		head += 1
 	}
 
-	fmt.println(corners)
 
 	return 0
 }
@@ -114,7 +163,11 @@ main :: proc() {
 	}
 	defer delete(input_file_lines)
 
-	vertices := load_vertices(input_file_lines, allocator=context.temp_allocator)
+	vertices := load_vertices(input_file_lines, allocator = context.temp_allocator)
+
+	for id, vert in vertices {
+		fmt.printfln("%d --> %v", id, vert)
+	}
 
 	center := find_center(vertices)
 	fmt.println(center)
